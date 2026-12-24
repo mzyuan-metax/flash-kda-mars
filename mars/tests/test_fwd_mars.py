@@ -1,4 +1,4 @@
-"""Real-card verification for flash_kda (Mars X201 / HTHPCC port).
+"""Real-card verification for flash_kda (Mars HTHPCC port).
 
 Two-track validation:
   1. Pure-torch reference (tests/torch_ref_kda.py, adapted from upstream
@@ -8,11 +8,13 @@ Two-track validation:
      Note: the vendor fp32-state paths are known-broken on this SDK (traps /
      NaN); the oracle comparison therefore uses bf16 states or no state.
 
-Run (offline real-card machine):
+Run (offline real-card machine) — one-click entry preferred:
+  bash mars/tests/run_functional_tests.sh
+Standalone:
   export HPCC_PATH=/opt/hpcc
   export LD_LIBRARY_PATH=/opt/hpcc/ompi/lib:/opt/hpcc/lib:/opt/hpcc/lib64
   export KDA_VENDOR_SO=/path/to/flash_kda_C.cpython-312-x86_64-linux-gnu.so  # optional
-  CUDA_VISIBLE_DEVICES=0 python tests/test_fwd_mars.py
+  CUDA_VISIBLE_DEVICES=0 python mars/tests/test_fwd_mars.py
 """
 
 import importlib.util

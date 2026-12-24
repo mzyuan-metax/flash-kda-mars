@@ -5,7 +5,7 @@ MoonshotAI/FlashKDA). Differences vs upstream:
 
 * Upstream builds a CUDA sigmoid extension with inline PTX (``ex2.approx.ftz``
   / ``rcp.approx.ftz``) to mirror the native kernel's approximate sigmoid
-  bit-for-bit. That extension cannot compile on the Mars X201 / HTHPCC
+  bit-for-bit. That extension cannot compile on the Mars HTHPCC
   toolchain (fp32 asm register constraints are unsupported), so this version
   uses ``torch.sigmoid`` in fp32. The resulting reference is *more* accurate
   than the kernel path; comparisons are tolerance-based, not bit-exact.
