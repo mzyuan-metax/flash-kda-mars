@@ -26,7 +26,7 @@ def input_guard(fn):
 
 
 # Capability flags consumed by the vendored modules.
-# Mars X201 / HTHPCC stack: no tl.gather support assumption; not an NVIDIA
+# Mars HTHPCC stack: no tl.gather support assumption; not an NVIDIA
 # target (softplus uses the pure-triton fallback instead of PTX asm).
 IS_GATHER_SUPPORTED = False
 IS_NVIDIA = False

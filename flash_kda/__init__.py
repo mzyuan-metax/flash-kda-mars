@@ -1,6 +1,6 @@
 """FlashKDA forward — Kimi Delta Attention (KDA) fused forward kernel.
 
-Mars X201 / HTHPCC (hpcc/mars) stack port.
+Mars HTHPCC (hpcc/mars) stack port.
 
 API contract mirrors the reference ``flash_kda`` wheel: ``fwd`` writes the
 output in place and optionally consumes/produces recurrent states; the KDA
