@@ -1,4 +1,4 @@
-"""Implementation of ``flash_kda.fwd`` on the Mars X201 / HTHPCC stack.
+"""Implementation of ``flash_kda.fwd`` on the Mars HTHPCC stack.
 
 The compute path is the fla fused-recurrent KDA Triton kernel (vendored under
 ``flash_kda/_vendor/``), which computes the token-level delta-rule recurrence
@@ -14,12 +14,12 @@ from ._vendor.fused_recurrent import fused_recurrent_kda_fwd
 
 def validate_inputs(q, k, v, g, beta, A_log, dt_bias,
                     initial_state=None, final_state=None, cu_seqlens=None):
+    if q.dim() != 4 or k.dim() != 4 or v.dim() != 4 or g.dim() != 4:
+        raise ValueError("q/k/v/g must be 4D tensors [B, T, H, D]")
+
     B, T, H, K = q.shape
     V = v.shape[-1]
     HV = v.shape[2]
-
-    if q.dim() != 4 or k.dim() != 4 or v.dim() != 4 or g.dim() != 4:
-        raise ValueError("q/k/v/g must be 4D tensors [B, T, H, D]")
     if K != 128 or V != 128:
         raise ValueError(f"requires K = V = 128, got K={K}, V={V}")
     if HV != H:
