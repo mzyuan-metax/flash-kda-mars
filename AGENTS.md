@@ -1,6 +1,6 @@
 # AGENTS.md — flash-kda-mars
 
-flash_kda 0.0.1 在 **Mars X201 GPU / HTHPCC（hpcc/mars）栈** 上的移植树。
+flash_kda 0.0.1 在 **Mars HTHPCC（hpcc/mars）栈** 上的移植树。
 纯 Python + Triton 包，**无 CUDA C++/native extension**，wheel 为 `py3-none-any`。
 
 - **上游源**：`https://github.com/MoonshotAI/FlashKDA.git`（MoonshotAI/FlashKDA，
@@ -12,9 +12,9 @@ flash_kda 0.0.1 在 **Mars X201 GPU / HTHPCC（hpcc/mars）栈** 上的移植树
 - **内核来源**：flash-linear-attention（fla）0.5.0 的 `fused_recurrent_kda`
   Triton kernel（MIT 许可，vendored 于 `flash_kda/_vendor/`，含
   `fla/ops/utils/{op,softplus}` 最小依赖与 `compat.py` 内联 shim）。
-- **验证环境**：Mars X201（htcore1000，64-lane warp）真卡，HTHPCC SDK 3.10.2.6，
-  torch 2.13.0+mars3.10.2.6，triton 3.6.0+mars3.10.2.6（hcTriton），Python 3.12。
-  真卡功能验证全部通过（见「验证数据」）。
+- **验证环境**：Mars GPU（htcore1000，64-lane warp）真卡，HTHPCC SDK 3.10.2.6，
+  torch 2.13.1+torch2.13.1-hpcc3.10.2.6，triton 3.6.0+mars3.10.2.6（hcTriton），
+  Python 3.12。真卡功能验证全部通过（见「验证数据」与「测试覆盖明细」）。
 
 
 > **Mars 版本**：`flash-kda0.0.1-hpcc3.10.2.6`。
@@ -26,8 +26,8 @@ flash_kda 0.0.1 在 **Mars X201 GPU / HTHPCC（hpcc/mars）栈** 上的移植树
    `stmatrix` 报 `invalid instruction`，`cp.async.bulk.tensor`/`mbarrier.*` 报
    `unexpected token`；SDK 自带 cute 的 SM75/80/90 硬件路径全部是
    `CUTE_RUNTIME_ASSERT` 桩（强制定义 `CUTE_ARCH_*_ENABLED` 宏也无效——函数体
-   本身就是桩）。X201 无 TMA 引擎、无 WGMMA。
-2. **fla 的 chunk_kda Triton 路径（wy 表示 + 三角求解多 kernel 管线）在 X201 上
+   本身就是桩）。Mars GPU 无 TMA 引擎、无 WGMMA。
+2. **fla 的 chunk_kda Triton 路径（wy 表示 + 三角求解多 kernel 管线）在 Mars GPU 上
    不可编译**：核心 kernel `chunk_kda_fwd_kernel_intra_sub_chunk` 在全部 12 个
    autotune 配置（num_warps∈{1,2,4,8} × num_stages∈{2,3,4}）下均触发
    `custom op 'hpcc.shfl.sync' is unknown`（MLIR→LLIR 翻译层，SDK mlir-translate
@@ -37,7 +37,7 @@ flash_kda 0.0.1 在 **Mars X201 GPU / HTHPCC（hpcc/mars）栈** 上的移植树
    token_parallel kernel 可正常编译，仅 intra 核命中。hcTriton 侧无源码级稳定
    绕法（已试：fp32 提升、积后置 trans、去掩码广播、arange 加载、配置裁剪）。
 3. **选定：fla `fused_recurrent_kda`（token 级递归单 kernel，fp32 状态）**。
-   结构更简单（无 wy 表示/无三角求解/无 trans 布局转换），在 X201 上直接编译
+   结构更简单（无 wy 表示/无三角求解/无 trans 布局转换），在 Mars GPU 上直接编译
    通过，且与厂商原生 wheel 输出在 bf16 噪声级一致（验证数据见下）。
    数学语义与上游 chunked 实现完全等价（同一 KDA delta-rule 前向）。
 
@@ -53,31 +53,43 @@ python3 setup.py bdist_wheel -d dist
 
 ## 安装与运行（离线真卡机）
 
-运行依赖 torch（hcPyTorch）与 triton（hcTriton）。**不要往共享 `~/fa-venv` 里
-pip install**；用独立 venv + `.pth` 借用 fa-venv site-packages：
+运行依赖 torch（hcPyTorch）与 triton（hcTriton），精确版本锁定见
+`mars/requirements.txt`。**不要往共享 `~/fa-venv` 里 pip install**；
+用独立 venv + `.pth` 借用 fa-venv site-packages（一键脚本自动完成）：
 
 ```bash
-# 一次性：建独立 venv（基于 fa-venv 的 python）
-~/fa-venv/bin/python -m venv --system-site-packages ~/venv-kda-ours
-echo "$HOME/fa-venv/lib/python3.12/site-packages" \
-    > ~/venv-kda-ours/lib/python3.12/site-packages/_fa_venv.pth
-# 装 wheel（离线、不解析依赖）
-~/venv-kda-ours/bin/pip install --no-index --no-deps \
-    ~/flash-kda-wheels/flash_kda-0.0.1+mars3.10.2.6torch2.13-py3-none-any.whl
-
-# 运行环境（triton mars driver 依赖 HPCC_PATH 定位 SDK include/lib）
-export HPCC_PATH=/opt/hpcc
-export PATH=/opt/hpcc/bin:$PATH
-export LD_LIBRARY_PATH=/opt/hpcc/ompi/lib:/opt/hpcc/lib:/opt/hpcc/lib64
-export HTCC_TOOLCHAIN_PROGRAM_TIMEOUT=1200
-ht-smi   # 先确认目标卡空闲
-CUDA_VISIBLE_DEVICES=0 ~/venv-kda-ours/bin/python tests/test_fwd_mars.py
+bash mars/scripts/install_deps.sh    # 离线感知：检查基础环境 → 建独立 venv → 离线装 wheel
 ```
 
-厂商 oracle 对比（可选）：`export KDA_VENDOR_SO=<flash_kda_C .so 路径>`，
-测试脚本会把厂商原生实现作为第二参照同输入对比。
+手工等价步骤（排错用）：
 
-## 真卡验证数据（Mars X201，CUDA_VISIBLE_DEVICES=1，2026-12-18）
+```bash
+~/fa-venv/bin/python -m venv --system-site-packages ~/venv-kda-ours
+echo "$HOME/fa-venv/lib/python3.12/site-packages" \
+    > ~/venv-kda-ours/lib/python3.12/site-packages/_base_env.pth
+~/venv-kda-ours/bin/pip install --no-index --no-deps \
+    ~/flash-kda-wheels/flash_kda-0.0.1+mars3.10.2.6torch2.13-py3-none-any.whl
+```
+
+一键功能测试（环境自动导出：HPCC_PATH / LD_LIBRARY_PATH /
+HTCC_TOOLCHAIN_PROGRAM_TIMEOUT；mars torch 以 `USE_HPCC = bool(os.getenv("HPCC_PATH"))`
+门控，**HPCC_PATH 必须 export**，否则走不到 hpcc 设备路径）：
+
+```bash
+ht-smi   # 先确认目标卡空闲
+# 共享机排队（flock 锁）+ 长任务防超时（nohup + 轮询日志）：
+flock -w 7200 /home/test/.gpu-test.lock \
+  env CUDA_VISIBLE_DEVICES=1 bash mars/tests/run_functional_tests.sh
+# 或：nohup ... > /home/test/kda-test.log 2>&1 & disown
+```
+
+测试内容：`mars/tests/test_api_contract.py`（API 契约 + 输入校验负例 + GPU 冒烟）
+与 `mars/tests/test_fwd_mars.py`（数值对拍：torch_ref + 厂商 oracle）。
+厂商 oracle 对比（可选）：`export KDA_VENDOR_SO=<flash_kda_C .so 路径>`
+（runner 默认探测 venv-kda-vendor site-packages），测试脚本会把厂商原生实现
+作为第二参照同输入对比。
+
+## 真卡验证数据（Mars GPU，CUDA_VISIBLE_DEVICES=1，2026-12-18）
 
 判据（对齐上游 test_fwd.py 的 err_ratio = RMS diff / RMS ref 口径）：
 vs 纯 torch 参考 err_ratio ≤ 1e-2（上游对 fp64 gold 的 assert_close 阈值为 0.006，
@@ -99,6 +111,29 @@ err_ratio ≤ 1e-2。全部用例输出有限、stderr 零 HCR 报错。
 v/g/beta bf16 randn，A_log=U(0,1)，dt_bias=U(0,1)，lower_bound=-5.0，
 scale=1/sqrt(128)；state 用例 initial_state=randn*0.01→bf16 [N,H,V,K]。
 
+### 2026-12-24 复验（功能测试闭环）
+
+- **环境核实**：venv-kda-ours 安装物与 HEAD 树逐文件 md5 一致；本轮负例测试
+  发现 `validate_inputs` 在 rank 检查前先解包 shape（5D 输入报 unpack 错误而
+  非契约消息）——已修复（dim 检查前置），wheel 重建并重装机上 venv
+  （日志 `/home/test/kda-reinstall.log`），安装物复验与 HEAD 一致。
+- **一键测试**：`mars/tests/run_functional_tests.sh`（flock 排队 + GPU1）：
+  - API 契约（`mars/tests/test_api_contract.py`）：**23/23 PASS**——
+    API 面 3 项 + 校验正例 3 项 + 校验负例 13 项 + GPU 冒烟 4 项
+    （scale=None / workspace=None / lower_bound=None / 显式 workspace）。
+  - 数值对拍（`mars/tests/test_fwd_mars.py`，厂商 oracle ENABLED）：
+    **5/5 PASS**，逐项数据与 2026-12-18 表完全一致（确定性复现）。
+
+### 测试覆盖明细
+
+- **覆盖率清单**：算子 1/1（100%）→ `mars/reports/ops-coverage.md`；
+  函数 API 2/2（100%）→ `mars/reports/api-coverage.md`（不支持项含实证原因）。
+- **测试代码**（一键复现，条件注明于文件头）：`mars/tests/run_functional_tests.sh`
+  （入口，自动导出 HPCC_PATH 等环境）→ `test_api_contract.py` + `test_fwd_mars.py`
+  + `torch_ref_kda.py`（上游 torch_ref 移植参考）。
+- **验证矩阵规模**：数值用例 5 组（H∈{2,4}、T∈{128,256,430,512}、varlen、
+  bf16 state、g 极值）+ API/校验 23 项；双参照（torch_ref + 厂商 oracle）。
+
 ## 适配清单（上游/来源 → 本树）
 
 1. **内核实现替换**：上游 SM90 CUTLASS/cute csrc（不可移植，见路线决策 1）→
@@ -109,7 +144,7 @@ scale=1/sqrt(128)；state 用例 initial_state=randn*0.01→bf16 [N,H,V,K]。
    `flash_kda/_vendor/compat.py` 内联 `input_guard`（轻量透传；输入校验由
    `flash_kda._impl.validate_inputs` 承担）与能力旗标
    `IS_GATHER_SUPPORTED=False`、`IS_NVIDIA=False`（softplus 因此走 pure-triton
-   回退而非 PTX asm——X201 上 asm fp32 约束不可用）、`IS_AMD/IS_TF32_SUPPORTED=False`。
+   回退而非 PTX asm——Mars GPU 上 asm fp32 约束不可用）、`IS_AMD/IS_TF32_SUPPORTED=False`。
    vendored 三文件（`fused_recurrent.py`/`op.py`/`softplus.py`）仅改 import 行。
 3. **beta sigmoid 主机侧化**：参考原生 kernel 在 kernel 内融合 beta sigmoid；
    fla kernel 期望 post-sigmoid beta，故 `_impl.fwd` 在 launch 前做
@@ -119,7 +154,7 @@ scale=1/sqrt(128)；state 用例 initial_state=randn*0.01→bf16 [N,H,V,K]。
    以 `transpose_state_layout=True` 对接 fla（其 `[N, HV, V, K]` 布局同构）；
    `final_state` 由 kernel fp32 输出 `copy_` 回转调用方 dtype。GVA（H_v≠H）
    拒绝（与厂商 backend verifier 一致）。
-5. **上游测试参考移植**：`tests/torch_ref_kda.py` 来自上游 `tests/torch_ref.py`
+5. **上游测试参考移植**：`mars/tests/torch_ref_kda.py` 来自上游 `tests/torch_ref.py`
    （MoonshotAI/FlashKDA，MIT）。上游用 inline PTX CUDA extension 做近似 sigmoid
    以逐位对齐 kernel——htcc 不支持 fp32 asm 约束，无法编译；本版本以
    `torch.sigmoid`（fp32）替代，参考实现精度反而高于 kernel 路径，判据为
@@ -149,6 +184,6 @@ scale=1/sqrt(128)；state 用例 initial_state=randn*0.01→bf16 [N,H,V,K]。
 ## 铁律自查
 
 - 全树无团队受限字样（大小写不敏感 grep 为零；硬件/栈名一律
-  "Mars X201"、"HTHPCC / hpcc / mars"）。
+  "Mars GPU"、"HTHPCC / hpcc / mars"）。
 - 无任何 CI 配置（.github/、.gitlab-ci.yml、azure-pipelines.yml、.travis.yml、.ci/）。
 - 不含离线机 IP/口令等运维信息。

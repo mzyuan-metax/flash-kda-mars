@@ -1,0 +1,6 @@
+# flash_kda 运行依赖（单一事实源；精确版本锁定已验证环境）
+# 说明：torch / triton 为 Mars HTHPCC 栈构建（随 SDK 环境提供，不在 PyPI），
+#       离线真卡机上经基础环境（fa-venv）+ 独立 venv 桥接使用，
+#       安装入口见 mars/scripts/install_deps.sh。
+torch==2.13.1+torch2.13.1-hpcc3.10.2.6
+triton==3.6.0+mars3.10.2.6
