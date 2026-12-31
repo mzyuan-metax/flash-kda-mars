@@ -1,117 +1,150 @@
 # flash-kda-mars
 
-## 1. 概述
+[中文版](README_CN.md)
 
-flash_kda（Flash Kimi Delta Attention）提供 KDA（Kimi Delta Attention）线性注意力的
-融合前向计算接口。本仓库是其 Mars HTHPCC（hpcc）源码移植版：纯 Python + Triton 包
-（无 native extension），采用上游的 API 契约与测试判据，内核实现为 vendored
-flash-linear-attention `fused_recurrent_kda` 的 hcTriton token 级递归路线
-（数学语义与上游分块实现等价），并已在真实 Mars GPU 上完成功能验证。
+## 1. Overview
 
-> 上游源：[MoonshotAI/FlashKDA](https://github.com/MoonshotAI/FlashKDA)（MIT，API 契约与测试判据）；
-> 内核实现 vendored 自 [fla-org/flash-linear-attention](https://github.com/fla-org/flash-linear-attention)（MIT）。
+flash_kda (Flash Kimi Delta Attention) provides a fused forward computation
+interface for KDA (Kimi Delta Attention) linear attention. This repository is
+its Mars HTHPCC (hpcc) source port: a pure Python + Triton package (no native
+extension) that adopts the upstream API contract and test criteria, with the
+kernel implemented as the hcTriton token-level recurrent route of the vendored
+flash-linear-attention `fused_recurrent_kda` (mathematically equivalent to the
+upstream chunked implementation), functionally verified on real Mars GPUs.
 
-### 版本
+> Upstream: [MoonshotAI/FlashKDA](https://github.com/MoonshotAI/FlashKDA) (MIT, API contract and test criteria);
+> kernel implementation vendored from [fla-org/flash-linear-attention](https://github.com/fla-org/flash-linear-attention) (MIT).
 
-| 分支 | 版本 | 特性要点 |
+### Versions
+
+| Branch | Version | Highlights |
 |---|---|---|
-| `main` | 0.0.1 | 上游 API 契约 + Triton token 级递归内核，真卡全用例通过 |
+| `main` | 0.0.1 | Upstream API contract + Triton token-level recurrent kernel, all cases pass on real hardware |
 
-版本线详情（含 mars 版本标识）见 [AGENTS.md](AGENTS.md) 与 tags。
+Version-line details (including the mars version identifier) see [AGENTS.md](AGENTS.md) and tags.
 
-## 2. 特性
+## 2. Features
 
-**支持**：
-- `fwd` 融合前向（KDA delta-rule，fp32 状态累加），`out` 原地写入
-- `get_workspace_size` 契约（本实现无需 workspace，返回 0）
-- bf16 / fp32 dtype；varlen（B==1，`cu_seqlens` int64）
-- initial/final state（`[N, H, V, K]`，bf16 或 fp32；final_state 回转调用方 dtype）
-- 输入校验按契约执行（K=V=128、contiguous、state 形状等）
-- 测试判据对齐上游 err_ratio 口径（vs 纯 torch 参考 ≤ 1e-2）
+**Supported**:
 
-**不支持 / 已知限制**：
-- 仅前向（无 backward，契约固有）
-- K=V=128 固定；不支持 GVA（H_v≠H 拒绝）
-- 算法路径为 token 级递归（非上游分块并行）：长序列（T≫1k）吞吐低于 chunked 实现；
-  chunked 路径受 hcTriton 工具链缺口阻塞（实证见 AGENTS.md 与 `mars/reports/ops-coverage.md`）
-- torch.compile 不可用（mars torch inductor 缺口；本树未使用，无影响）
-- 上游大 shape 测试（T=8192、H=96）未纳入验证（token 级递归过慢）；已验证 shape
-  覆盖 H∈{2,4}、T∈{128..512}、varlen、bf16 state、门控极值扫描
+1. `fwd` fused forward (KDA delta-rule, fp32 state accumulation), in-place `out` write
+2. `get_workspace_size` contract (this implementation needs no workspace; returns 0)
+3. bf16 / fp32 dtypes; varlen (B==1, `cu_seqlens` int64)
+4. initial/final state (`[N, H, V, K]`, bf16 or fp32; final_state cast back to the caller's dtype)
+5. contract-based input validation (K=V=128, contiguous, state shape, etc.)
+6. test criteria aligned with the upstream err_ratio metric (vs pure-torch reference ≤ 1e-2)
 
-## 3. 功能
+**Unsupported / known limits**:
 
-KDA 线性注意力融合前向计算（`flash_kda.fwd`）：q/k L2 归一化、KDA 门控
-（`A_log`/`dt_bias`/`lower_bound`）、beta sigmoid、delta-rule 状态递推与输出写入
-在 kernel 路径内融合完成；支持变长序列（varlen）与初始/最终循环状态读写。
+1. forward only (no backward; contract-inherent)
+2. K=V=128 fixed; GVA (H_v≠H) rejected
+3. token-level recurrent path (not the upstream chunked-parallel one): throughput below
+   chunked implementations on long sequences (T≫1k); the chunked route is blocked by an
+   hcTriton toolchain gap (evidence in AGENTS.md and `mars/reports/ops-coverage.md`)
+4. torch.compile unavailable (mars torch inductor gap; unused in this tree, no impact)
+5. the upstream large-shape test (T=8192, H=96) is not included in verification (token-level
+   recurrent is too slow); verified shapes cover H∈{2,4}, T∈{128..512}, varlen, bf16 state,
+   and a gate-extreme scan
 
-**测试覆盖情况**（清单见 `mars/reports/`，复现入口 `mars/tests/run_functional_tests.sh`）：
+## 3. Functionality
 
-| 类别 | 覆盖率 | 结论 |
+1. Fused KDA linear-attention forward (`flash_kda.fwd`): q/k L2 normalization, KDA gating
+   (`A_log`/`dt_bias`/`lower_bound`), beta sigmoid, delta-rule state recurrence and output
+   write are fused within the kernel path.
+2. Variable-length sequences (varlen) and initial/final recurrent-state read/write are supported.
+
+**Test coverage** (lists in `mars/reports/`, reproducible via `mars/tests/run_functional_tests.sh`):
+
+| Category | Coverage | List |
 |---|---|---|
-| 算子 | 1/1 支持（100%） | `fused_recurrent_kda` Triton kernel 真卡通过；5 组数值用例 + 4 项 GPU 冒烟全部 PASS（vs torch_ref err_ratio ≤ 1e-2，vs 厂商 oracle bf16 噪声级一致）；chunked 路线与上游 SM90 csrc 路线不支持（实证原因见 `mars/reports/ops-coverage.md`） |
-| 函数 API | 2/2 支持（100%） | `fwd` / `get_workspace_size` 契约面全参数验证通过（含 scale=None、workspace=None、lower_bound=None 分支与 16 项输入校验负例），见 `mars/reports/api-coverage.md` |
+| Operators | 1/1 supported (100%) | [ops-coverage.md](mars/reports/ops-coverage.md) |
+| Function API | 2/2 supported (100%) | [api-coverage.md](mars/reports/api-coverage.md) |
 
-## 4. 提示词
+1. Operators: the `fused_recurrent_kda` Triton kernel passes on real hardware; 5 numerical
+   case groups + 4 GPU smoke items all PASS (vs torch_ref err_ratio ≤ 1e-2; vendor-oracle
+   agreement at bf16 noise level); the chunked route and the upstream SM90 csrc route are
+   unsupported (evidence in `mars/reports/ops-coverage.md`).
+2. Function API: the `fwd` / `get_workspace_size` contract surface passes full-parameter
+   validation (including the scale=None, workspace=None, lower_bound=None branches and 16
+   input-validation negative cases), see `mars/reports/api-coverage.md`.
+
+## 4. Prompt
 
 ```text
-在 Mars HTHPCC 离线真卡机上：检测 ht-smi GPU 空闲 → clone flash-kda-mars →
-python3 setup.py bdist_wheel -d dist 构建 → bash mars/scripts/install_deps.sh
-安装（独立 venv）→ export HPCC_PATH=/opt/hpcc 后
-CUDA_VISIBLE_DEVICES=<gpu> bash mars/tests/run_functional_tests.sh 一键测试 →
-ht-smi 确认无残留进程。
+On a Mars HTHPCC offline real-card machine: check ht-smi for a free GPU → clone
+flash-kda-mars → build with python3 setup.py bdist_wheel -d dist → install via
+bash mars/scripts/install_deps.sh (isolated venv) → export HPCC_PATH=/opt/hpcc then
+run CUDA_VISIBLE_DEVICES=<gpu> bash mars/tests/run_functional_tests.sh as the one-shot
+test entry → confirm via ht-smi that no leftover processes remain.
 ```
 
-完整版与约束见 [mars/PROMPT.md](mars/PROMPT.md)。
+Full version and constraints see [mars/PROMPT.md](mars/PROMPT.md).
 
-## 5. 编译
+## 5. Build
 
-纯 Python 包，无需 GPU/编译器（任何有 setuptools 的机器可构建）；
-运行需 Mars 版 torch + triton（完整依赖见第 8 节）。
+Pure Python package; no GPU/compiler required (any machine with setuptools can build);
+runtime needs Mars torch + triton (full dependencies in section 8).
 
 ```bash
 python3 setup.py bdist_wheel -d dist
 ```
 
-完整构建环境、依赖与实机注意事项见 [AGENTS.md](AGENTS.md)。
+Full build environment, dependencies and real-machine notes see [AGENTS.md](AGENTS.md).
 
-## 6. 验证
+## 6. Verification
 
 ```bash
 export HPCC_PATH=/opt/hpcc
 CUDA_VISIBLE_DEVICES=<gpu> bash mars/tests/run_functional_tests.sh
 ```
 
-测试条件：Mars GPU 真卡；需 export `HPCC_PATH`（triton mars driver 依赖其定位 SDK，
-脚本自动导出）；全部用例与纯 torch 参考在上游 err_ratio 判据内一致、输出有限、
-无运行时报错；可选 `KDA_VENDOR_SO` 注入第二参照对比。
-逐项测试数据与判据见 [AGENTS.md](AGENTS.md)。
+1. Test condition: real Mars GPU; `HPCC_PATH` must be exported (the triton mars driver
+   relies on it to locate the SDK; the script exports it automatically).
+2. All cases agree with the pure-torch reference within the upstream err_ratio criterion,
+   outputs are finite, no runtime errors; optional `KDA_VENDOR_SO` injects a second
+   reference for comparison.
+3. Per-item test data and criteria see [AGENTS.md](AGENTS.md).
 
-## 7. 运行
+## 7. Run (Demo)
 
-安装与运行环境建法（独立 venv 桥接 + SDK 环境变量）见 [AGENTS.md](AGENTS.md)；
-最小使用示例（Demo）见 [mars/PROMPT.md](mars/PROMPT.md) 第 5 节。
+Minimal usage example (Demo); the full walkthrough is section 5 of [mars/PROMPT.md](mars/PROMPT.md):
+
+```python
+import torch, flash_kda
+B, T, H, D = 1, 128, 2, 128
+q = torch.nn.functional.normalize(torch.randn(B, T, H, D, dtype=torch.float32, device='cuda'), p=2, dim=-1).to(torch.bfloat16)
+k = q.clone(); v = torch.randn_like(q); g = torch.randn_like(q)
+beta = torch.randn(B, T, H, device='cuda', dtype=torch.bfloat16)
+A_log = torch.rand(H, device='cuda'); dt_bias = torch.rand(H, D, device='cuda')
+out = torch.zeros_like(q)
+flash_kda.fwd(q, k, v, g, beta, D ** -0.5, out, A_log, dt_bias, -5.0)
+print(out.abs().mean().item())
+```
+
+Install and runtime environment setup (isolated venv bridging + SDK environment variables)
+see [AGENTS.md](AGENTS.md).
 
 ## 8. Requirements
 
-- **硬件**：Mars GPU
-- **软件门槛**：HTHPCC SDK ≥ 3.10.2.6
-- **关键依赖**：
+1. **Hardware**: Mars GPU.
+2. **Software baseline**: HTHPCC SDK ≥ 3.10.2.6.
+3. **Key dependencies** (exact version locks in [mars/requirements.txt](mars/requirements.txt);
+   offline install script [mars/scripts/install_deps.sh](mars/scripts/install_deps.sh)):
 
-| 依赖 | 版本 | 说明 |
+| Dependency | Version | Notes |
 |---|---|---|
-| torch（hcPyTorch） | 2.13.x | Mars HTHPCC 构建，随 SDK 环境提供 |
-| triton（hcTriton） | 3.6.x | Mars HTHPCC 构建，随 SDK 环境提供 |
+| torch (hcPyTorch) | 2.13.x | Mars HTHPCC build, provided with the SDK environment |
+| triton (hcTriton) | 3.6.x | Mars HTHPCC build, provided with the SDK environment |
 
-精确版本锁定见 [mars/requirements.txt](mars/requirements.txt)；
-离线安装脚本 [mars/scripts/install_deps.sh](mars/scripts/install_deps.sh)。
+## 9. Release Status
 
-## 9. Release 情况
+1. Each version is released as a tag with a prebuilt wheel attached; see the
+   [Releases](../../releases) page.
+2. License and citation: see [LICENSE](LICENSE) (MIT; the FlashKDA API contract and test
+   reference, and the fla kernel, are all MIT with dual attribution retained); if this
+   helps your research, please cite the original work.
 
-各版本以 tag 发布，预编译 wheel 见附件；见 [Releases](../../releases) 页。
-许可与引用：见 [LICENSE](LICENSE)（MIT；FlashKDA API 契约与测试参考、fla 内核均为
-MIT，双署名保留）；若对您的研究有帮助，请引用原始工作。
-
-## 免责声明
+## Disclaimer / 免责声明
 
 本仓库代码基于上游开源项目适配修改，仅供研究测试使用。运行产生的任何系统异常、GPU 硬件损坏、数据丢失等风险，均由使用者自行承担，仓库维护者不承担相关责任。使用即表示同意本声明。联系邮箱：labelnet@foxmail.com。
 
