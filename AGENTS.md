@@ -17,7 +17,7 @@ flash_kda 0.0.1 在 **Mars HTHPCC（hpcc/mars）栈** 上的移植树。
   Python 3.12。真卡功能验证全部通过（见「验证数据」与「测试覆盖明细」）。
 
 
-> **Mars 版本**：`flash-kda0.0.1-hpcc3.10.2.6`。
+> **Mars 版本**：`flash-kda0.0.2-hpcc3.10.2.6`。
 
 ## 路线决策（为什么是这个实现）
 
