@@ -11,7 +11,7 @@ Implementation: Triton fused-recurrent kernel vendored from
 flash-linear-attention (MIT), adapted for the hcTriton Mars backend.
 """
 
-__version__ = "0.0.1"
+__version__ = "0.0.2"
 
 import torch
 
